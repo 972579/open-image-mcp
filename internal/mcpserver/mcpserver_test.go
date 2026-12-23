@@ -291,3 +291,48 @@ func decode(t *testing.T, v any, out any) {
 		t.Fatalf("decode %s: %v", b, err)
 	}
 }
+
+// TestEchoedPromptNotReturned checks that a prompt the provider only sent back
+// appears nowhere in the tool result or the history, while a prompt it really
+// rewrote is still reported.
+func TestEchoedPromptNotReturned(t *testing.T) {
+	u := testutil.NewUpstream()
+	defer u.Close()
+	revised := ""
+	u.Handler = func(int, testutil.Request) (int, any) {
+		res := testutil.B64Response(1)
+		res["data"].([]any)[0].(map[string]any)["revised_prompt"] = revised
+		return 200, res
+	}
+	eng := testEngine(t, u)
+	cs := connectInMemory(t, eng)
+	const prompt = "一只戴围巾的橘猫，\n坐在雪地里"
+	call := func() (*mcp.CallToolResult, ImageResult) {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "generate_image", Arguments: map[string]any{"prompt": prompt}})
+		if err != nil || res.IsError {
+			t.Fatalf("generate_image: %v %+v", err, res)
+		}
+		var out ImageResult
+		decode(t, res.StructuredContent, &out)
+		return res, out
+	}
+
+	revised = prompt + "\n"
+	res, out := call()
+	if out.RevisedPrompt != "" || out.Images[0].RevisedPrompt != "" {
+		t.Errorf("echoed prompt in the structured result: %+v", out)
+	}
+	if text := res.Content[0].(*mcp.TextContent).Text; strings.Contains(text, "改写") || strings.Contains(text, "橘猫") {
+		t.Errorf("echoed prompt in the text:\n%s", text)
+	}
+	if _, recs, err := eng.History(storage.Query{}); err != nil || recs[0].Prompt != prompt || recs[0].RevisedPrompt != "" {
+		t.Errorf("history: %+v %v", recs, err)
+	}
+
+	revised = "An orange cat with a scarf in the snow"
+	res, out = call()
+	if out.RevisedPrompt != revised || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, revised) {
+		t.Errorf("rewritten prompt not reported: %+v", out)
+	}
+}

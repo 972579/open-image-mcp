@@ -125,9 +125,11 @@ type Attempt struct {
 
 // Result is a successful call.
 type Result struct {
-	Images        []storage.Saved
-	Model         string
-	Provider      string
+	Images   []storage.Saved
+	Model    string
+	Provider string
+	// RevisedPrompt is the first prompt the provider rewrote; empty when it
+	// used the caller's as is.
 	RevisedPrompt string
 	Seed          *int64
 	Elapsed       time.Duration
@@ -470,7 +472,9 @@ func galleryDir(cfg *config.Config) string {
 // finish downloads URL images, saves everything and builds the result. Images
 // are saved in dir and, when dir is not the gallery directory, also copied to
 // gallery so the gallery keeps the full history; a copy that cannot be
-// written is logged and the call still succeeds.
+// written is logged and the call still succeeds. A revised prompt that only
+// repeats the caller's is dropped here, so neither the history nor any result
+// carries it.
 //
 // ctx bounds the downloads; cand and target are the provider that answered;
 // resp is its response; dir is the requested output directory; gallery is
@@ -490,10 +494,11 @@ func (e *Engine) finish(ctx context.Context, cand provider.Candidate, target ima
 			}
 			data = d
 		}
+		rewritten := imageapi.RewrittenPrompt(meta.Prompt, img.RevisedPrompt)
 		if revised == "" {
-			revised = img.RevisedPrompt
+			revised = rewritten
 		}
-		blobs = append(blobs, storage.Blob{Data: data, SourceURL: img.URL, RevisedPrompt: img.RevisedPrompt})
+		blobs = append(blobs, storage.Blob{Data: data, SourceURL: img.URL, RevisedPrompt: rewritten})
 	}
 	meta.Model, meta.Provider = cand.Model.ID, cand.Provider.Name
 	saved, err := e.store.Save(blobs, dir, gallery, prefix, meta)

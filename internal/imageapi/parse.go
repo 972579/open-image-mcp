@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,19 @@ type rawImage struct {
 	Base64        string `json:"base64"`
 	URL           string `json:"url"`
 	RevisedPrompt string `json:"revised_prompt"`
+}
+
+// RewrittenPrompt returns the prompt a provider reports having used, or ""
+// when it is just the caller's prompt sent back, as many relays do: repeating
+// it tells nobody anything and costs MCP clients tokens.
+//
+// prompt is what was sent; revised is the response's revised_prompt.
+// Differences in white space do not count as a rewrite.
+func RewrittenPrompt(prompt, revised string) string {
+	if slices.Equal(strings.Fields(prompt), strings.Fields(revised)) {
+		return ""
+	}
+	return revised
 }
 
 // parseImages reads data[] (OpenAI) and images[] (SiliconFlow) from a success

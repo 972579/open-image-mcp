@@ -9,6 +9,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"github.com/972579/open-image-mcp/internal/imageapi"
 	"github.com/972579/open-image-mcp/internal/storage"
 )
 
@@ -141,16 +142,26 @@ func (m *model) galleryCard(c ui.C, rec storage.Record) {
 // than the image alone, which pushed the prompt and details out of view.
 const previewDialogWidth = 820
 
+// previewDetailsHeight is how tall the details column beside the image may get
+// before it scrolls: enough for two full prompts and every detail. In most
+// windows the height left between the title and the buttons is the real limit.
+const previewDetailsHeight = 800
+
 // galleryPreview is the large preview dialog: the image, the full prompt (and
-// the provider's revised prompt) in their own scrollable sections with copy
-// buttons, the record's details, and the actions: copy path, reveal, open,
-// "用此图编辑" (jumps to the debug console) and 删除 (asks first).
+// the provider's rewritten prompt, when it really differs) in their own
+// scrollable sections with copy buttons, the record's details, and the actions:
+// copy path, reveal, open, "用此图编辑" (jumps to the debug console) and 删除
+// (asks first). Details taller than previewDetailsHeight, or than the window
+// leaves room for, scroll beside the image and never reach the buttons.
 func (m *model) galleryPreview(c ui.C) {
 	theme := c.Theme()
 	g := &m.gal
 	rec := g.selected
 	ui.ModalWith(c, &g.open, filepath.Base(rec.Path), ui.ModalSpec{Width: previewDialogWidth}, func() {
-		ui.Row(c).Gap(16).Items(ui.Start).Children(func() {
+		// In a small window Shrink makes the row give way, and the details'
+		// percentage limit then keeps them inside the row. MaxHeight is needed
+		// as well: without it a scroll area takes no height from its content.
+		ui.Row(c).Shrink(1).Gap(16).Items(ui.Start).Children(func() {
 			if fileExists(rec.Path) {
 				m.imageBox(c, rec.Path, 420, 420)
 			} else {
@@ -158,24 +169,29 @@ func (m *model) galleryPreview(c ui.C) {
 					ui.Text(c, "文件已不存在").Muted()
 				})
 			}
-			ui.Column(c).Width(320).Gap(10).Children(func() {
-				m.promptSection(c, "提示词", rec.Prompt, "复制提示词")
-				m.promptSection(c, "改写后的提示词", rec.RevisedPrompt, "复制改写后的提示词")
-				detail := func(k, v string) {
-					if v == "" {
-						return
+			// The 12px on the right keep the scrollbar off the text; the key
+			// makes every image start at the top.
+			ui.Scroll(c.Key(rec.ID)).Width(332).MaxHeight(previewDetailsHeight).MaxHeightPercent(100).Scrollbars().Children(func() {
+				ui.Column(c).Width(320).Gap(10).Children(func() {
+					m.promptSection(c, "提示词", rec.Prompt, "复制提示词")
+					// Records of older versions may hold the prompt sent back as is.
+					m.promptSection(c, "改写后的提示词", imageapi.RewrittenPrompt(rec.Prompt, rec.RevisedPrompt), "复制改写后的提示词")
+					detail := func(k, v string) {
+						if v == "" {
+							return
+						}
+						ui.Column(c).Gap(2).Children(func() {
+							ui.Text(c, k).Muted().FontSize(theme.Metrics.FontSizeS)
+							ui.Paragraph(c, v, 4).FontSize(13)
+						})
 					}
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, k).Muted().FontSize(theme.Metrics.FontSizeS)
-						ui.Paragraph(c, v, 4).FontSize(13)
-					})
-				}
-				detail("模型 / 服务商", rec.Model+" · "+rec.Provider)
-				detail("尺寸", fmt.Sprintf("%d×%d  %s", rec.Width, rec.Height, rec.MIME))
-				detail("来源", kindLabel(rec.Kind)+" · "+sourceLabel(rec.Source))
-				detail("时间", rec.CreatedAt.Format("2006-01-02 15:04:05"))
-				detail("图库路径", rec.Path)
-				detail("指定保存路径", rec.OutputPath)
+					detail("模型 / 服务商", rec.Model+" · "+rec.Provider)
+					detail("尺寸", fmt.Sprintf("%d×%d  %s", rec.Width, rec.Height, rec.MIME))
+					detail("来源", kindLabel(rec.Kind)+" · "+sourceLabel(rec.Source))
+					detail("时间", rec.CreatedAt.Format("2006-01-02 15:04:05"))
+					detail("图库路径", rec.Path)
+					detail("指定保存路径", rec.OutputPath)
+				})
 			})
 		})
 	}, func() {
@@ -218,7 +234,7 @@ func (m *model) promptSection(c ui.C, title, text, copyLabel string) {
 				m.copy(text, "已复制"+title)
 			}
 		})
-		ui.Scroll(c).FillWidth().MaxHeight(200).Pad(8).Radius(theme.Metrics.RadiusControl).Background(theme.Muted).Children(func() {
+		ui.Scroll(c).FillWidth().MaxHeight(200).Pad(8).Radius(theme.Metrics.RadiusControl).Background(theme.Muted).Scrollbars().Children(func() {
 			ui.Paragraph(c, text, 0).FontSize(13).FillWidth()
 		})
 	})

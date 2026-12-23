@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 
 	"github.com/972579/open-image-mcp/internal/appcore"
 	"github.com/972579/open-image-mcp/internal/config"
 	"github.com/972579/open-image-mcp/internal/engine"
 	"github.com/972579/open-image-mcp/internal/mcpserver"
+	"github.com/972579/open-image-mcp/internal/storage"
 	"github.com/972579/open-image-mcp/internal/testutil"
 	"github.com/972579/open-image-mcp/internal/update"
 )
@@ -266,6 +268,85 @@ func TestGalleryPreviewAndDelete(t *testing.T) {
 	if _, err := os.Stat(img.Path); err != nil {
 		t.Errorf("output_dir copy was deleted: %v", err)
 	}
+}
+
+// TestGalleryPreviewDetails checks the preview's details column in the smallest
+// window: a prompt the provider merely sent back is shown once and a really
+// rewritten one is shown too; details that do not fit never reach the dialog's
+// buttons, scroll into view, and start at the top for the next image.
+func TestGalleryPreviewDetails(t *testing.T) {
+	m, d, _ := openApp(t)
+	prompt := strings.TrimSpace(strings.Repeat("一只戴着围巾的橘猫坐在雪地里，背景是黄昏的小镇。", 12))
+	// Saving straight to the store makes records like those of older versions,
+	// which kept a prompt the provider sent back.
+	save := func(revised string) string {
+		saved, err := m.core.Engine.Store().Save([]storage.Blob{{Data: testutil.PNG(32, 24), RevisedPrompt: revised}},
+			filepath.Join(t.TempDir(), "project"), m.core.Engine.Config().Defaults.OutputDir, "img",
+			storage.Meta{Kind: "edit", Source: "mcp", Prompt: prompt, Model: "gpt-image-2", Provider: "fake"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "预览 " + filepath.Base(saved[0].GalleryPath)
+	}
+	echoed, rewritten := save(prompt+"\n"), save(strings.Repeat("An orange cat in the snow. ", 20))
+	if err := d.Resize(980, 640); err != nil {
+		t.Fatal(err)
+	}
+	// find returns where text is drawn, and whether it is.
+	find := func(text string) (gfx.Rect, bool) {
+		for _, l := range d.Snapshot().Labels {
+			if l.Value == text {
+				return l.Bounds, true
+			}
+		}
+		return gfx.Rect{}, false
+	}
+
+	click(t, d, "图库")
+	waitFor(t, d, "共 2 张")
+	click(t, d, echoed)
+	waitFor(t, d, "复制提示词")
+	if shows(d, "改写后的提示词") {
+		t.Error("an echoed prompt is shown as a rewritten one")
+	}
+	buttons, ok := find("复制路径")
+	if !ok {
+		t.Fatal("no buttons in the preview")
+	}
+	below := func() {
+		t.Helper()
+		for _, title := range []string{"模型 / 服务商", "尺寸", "来源", "时间", "图库路径", "指定保存路径"} {
+			if at, ok := find(title); ok && at.Y+at.Height > buttons.Y {
+				t.Errorf("%s at y=%.0f runs into the buttons at y=%.0f", title, at.Y, buttons.Y)
+			}
+		}
+	}
+	below()
+	model, ok := find("模型 / 服务商")
+	if !ok {
+		t.Fatal("details missing")
+	}
+	if err := d.Scroll(gfx.ScrollEvent{X: model.X + 5, Y: model.Y + 5, DeltaY: 2000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := find("指定保存路径"); !ok {
+		t.Error("the last detail does not scroll into view")
+	}
+	below()
+
+	m.gal.open = false
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click(t, d, rewritten)
+	waitFor(t, d, "改写后的提示词")
+	if !shows(d, "复制提示词") {
+		t.Error("the next image does not start at the top")
+	}
+	below()
 }
 
 // TestUpdateCheck walks the in-app update against a fake signed feed and a
