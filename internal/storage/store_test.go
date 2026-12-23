@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/972579/open-image-mcp/internal/testutil"
@@ -59,5 +60,52 @@ func TestDeleteKeepsOtherLines(t *testing.T) {
 	}
 	if _, err := s.Delete(rec.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleting twice: %v", err)
+	}
+}
+
+// TestHistorySharedByProcesses checks that no record is lost when one process
+// adds images while another deletes some. Two Stores on the same file stand in
+// for the processes: they share no mutex, only the lock file.
+func TestHistorySharedByProcesses(t *testing.T) {
+	const n = 60
+	dir := t.TempDir()
+	hist := filepath.Join(dir, "history.jsonl")
+	writer, deleter := New(hist), New(hist)
+	png := testutil.PNG(4, 4)
+	save := func(s *Store, prompt string) string {
+		saved, err := s.Save([]Blob{{Data: png}}, dir, dir, "a", Meta{Kind: "generate", Prompt: prompt, Model: "m"})
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		return saved[0].ID
+	}
+	var old []string
+	for range n {
+		old = append(old, save(deleter, "old"))
+	}
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range n {
+			save(writer, "new")
+		}
+	})
+	wg.Go(func() {
+		for _, id := range old {
+			if _, err := deleter.Delete(id); err != nil {
+				t.Errorf("delete %s: %v", id, err)
+			}
+		}
+	})
+	wg.Wait()
+	total, recs, err := writer.List(Query{Limit: 200})
+	if err != nil || total != n {
+		t.Fatalf("%d records left, want the %d new ones (err %v)", total, n, err)
+	}
+	for _, r := range recs {
+		if r.Prompt != "new" {
+			t.Errorf("deleted record is back: %+v", r)
+		}
 	}
 }

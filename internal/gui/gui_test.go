@@ -163,8 +163,12 @@ func TestDesktopFlow(t *testing.T) {
 	waitFor(t, d, "连接成功")
 
 	click(t, d, "客户端配置")
+	if !shows(d, `"stdio"`) || shows(d, "mcp-remote") {
+		t.Error("the default Claude Desktop snippet should start this program with stdio")
+	}
+	click(t, d, connectHTTP)
 	if !shows(d, "mcp-remote") {
-		t.Error("Claude Desktop snippet should mention mcp-remote")
+		t.Error("the HTTP Claude Desktop snippet should mention mcp-remote")
 	}
 	click(t, d, "复制")
 	if got, _ := app.ClipboardText(); got != "" && !strings.Contains(got, "mcpServers") {

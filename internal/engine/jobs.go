@@ -293,6 +293,43 @@ func (e *Engine) pruneJobsLocked(now time.Time) {
 	}
 }
 
+// Drain waits until no background job is running, so a process about to exit
+// (the stdio server after its client disconnected) can let images that are
+// already paid for finish and be saved. It does not stop new jobs from being
+// started; one started while draining is waited for too.
+//
+// ctx bounds the wait. It returns how many jobs are still running: 0 when all
+// finished, more when ctx ended first (the jobs keep running until Close).
+func (e *Engine) Drain(ctx context.Context) int {
+	for {
+		running := e.runningJobs()
+		if len(running) == 0 {
+			return 0
+		}
+		for _, j := range running {
+			if !j.Wait(ctx, 0) {
+				return len(e.runningJobs())
+			}
+		}
+	}
+}
+
+// runningJobs returns the jobs that still have unfinished tasks, in no
+// particular order.
+func (e *Engine) runningJobs() []*Job {
+	e.jobsMu.Lock()
+	defer e.jobsMu.Unlock()
+	var running []*Job
+	for _, j := range e.jobs {
+		select {
+		case <-j.done:
+		default:
+			running = append(running, j)
+		}
+	}
+	return running
+}
+
 // Close cancels every background job (their running upstream requests are
 // aborted and they end as cancelled). Call it once when the app exits; the
 // engine must not start new jobs afterwards. There is no return value.

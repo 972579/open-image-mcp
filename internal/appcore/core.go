@@ -1,5 +1,6 @@
 // Package appcore wires configuration, logging, the engine and the MCP server
-// manager together. Both the GUI and the headless serve command start from it.
+// manager together. The GUI and the headless serve and stdio commands all
+// start from it.
 package appcore
 
 import (
@@ -7,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -29,6 +31,27 @@ type Core struct {
 	mu        sync.Mutex
 	loaded    *config.Loaded
 	logCloser io.Closer
+
+	// refreshMu serializes RefreshFromDisk and guards stamp, the config
+	// file's state when it was last read by Open or RefreshFromDisk.
+	refreshMu sync.Mutex
+	stamp     fileStamp
+}
+
+// fileStamp identifies one version of a file by modification time (Unix
+// nanoseconds) and size; the zero value means the file does not exist.
+type fileStamp struct{ mod, size int64 }
+
+// stampOf returns path's current stamp, or the zero stamp when it cannot be
+// read.
+//
+// path is the file to look at.
+func stampOf(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{mod: info.ModTime().UnixNano(), size: info.Size()}
 }
 
 // Open loads the configuration and builds every service. The MCP server is
@@ -38,6 +61,7 @@ type Core struct {
 // to stderr (used by the serve command). It returns an error when the config
 // file exists but cannot be parsed.
 func Open(opts config.LoadOptions, echoLogs bool) (*Core, error) {
+	stamp := stampOf(config.ResolvePath(opts)) // before reading, so a write in between is noticed later
 	loaded, err := config.Load(opts)
 	if err != nil {
 		return nil, err
@@ -52,7 +76,7 @@ func Open(opts config.LoadOptions, echoLogs bool) (*Core, error) {
 	eng := engine.New(&eff, imageapi.New(nil), store, log)
 	c := &Core{
 		Opts: opts, Engine: eng, Manager: mcpserver.NewManager(eng, log),
-		Ring: ring, Log: log, loaded: loaded, logCloser: closer,
+		Ring: ring, Log: log, loaded: loaded, logCloser: closer, stamp: stamp,
 	}
 	log.Info("configuration loaded", "path", loaded.Path, "exists", loaded.Exists, "providers", len(eff.Providers))
 	return c, nil
@@ -90,6 +114,44 @@ func (c *Core) SaveFile(file config.Config) error {
 	c.mu.Unlock()
 	c.Log.Info("configuration saved", "path", prev.Path, "providers", len(eff.Providers))
 	return nil
+}
+
+// RefreshFromDisk re-reads the config file when it changed since it was last
+// read and makes it effective in the engine, so a stdio server started by an
+// MCP client picks up providers and settings the user saves in the app, which
+// is another process. It only costs one stat when nothing changed. Calls
+// already running keep the configuration they started with.
+//
+// A file that is missing, cannot be parsed or does not validate (for example
+// while being edited by hand) is logged and the current configuration stays
+// in use. There is no return value.
+func (c *Core) RefreshFromDisk() {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	path := c.Loaded().Path
+	stamp := stampOf(path)
+	if stamp == c.stamp {
+		return
+	}
+	c.stamp = stamp
+	if stamp == (fileStamp{}) {
+		c.Log.Warn("config file is gone; keeping the current configuration", "path", path)
+		return
+	}
+	next, err := config.Load(c.Opts)
+	if err == nil {
+		err = next.Effective.Validate()
+	}
+	if err != nil {
+		c.Log.Warn("changed config file not used; keeping the current configuration", "path", path, "error", err.Error())
+		return
+	}
+	eff := next.Effective
+	c.Engine.Reload(&eff)
+	c.mu.Lock()
+	c.loaded = next
+	c.mu.Unlock()
+	c.Log.Info("configuration reloaded from disk", "path", path, "providers", len(eff.Providers))
 }
 
 // NeedsRestart reports whether the running server's listen settings differ

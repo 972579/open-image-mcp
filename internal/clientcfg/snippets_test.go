@@ -52,3 +52,42 @@ func TestWindowsSnippets(t *testing.T) {
 		t.Errorf("mac snippet wrong: %s %s", mac.File, mac.Body)
 	}
 }
+
+// TestStdioSnippets checks every client's stdio snippet starts the program
+// itself, without the HTTP endpoint, and quotes a path with spaces.
+func TestStdioSnippets(t *testing.T) {
+	exe := "/Applications/GenImage MCP.app/Contents/MacOS/genimage"
+	info := Info{Name: "gen-image", Stdio: true, Command: exe, Args: []string{"stdio"}, OS: "darwin"}
+	for _, s := range All(info) {
+		if s.Language == "json" {
+			var v struct {
+				MCPServers map[string]stdioServer `json:"mcpServers"`
+			}
+			if err := json.Unmarshal([]byte(s.Body), &v); err != nil {
+				t.Errorf("%s: invalid JSON: %v\n%s", s.Client, err, s.Body)
+			}
+			if got := v.MCPServers["gen-image"]; got.Command != exe || len(got.Args) != 1 || got.Args[0] != "stdio" {
+				t.Errorf("%s: server = %+v", s.Client, got)
+			}
+		}
+		if !strings.Contains(s.Body, exe) || strings.Contains(s.Body, "http") || strings.Contains(s.Body, "npx") {
+			t.Errorf("%s snippet:\n%s", s.Client, s.Body)
+		}
+	}
+	if got, want := ClaudeCode(info).Body, "claude mcp add gen-image -- '"+exe+"' stdio"; got != want {
+		t.Errorf("claude code = %s, want %s", got, want)
+	}
+
+	win := Info{Name: "gen-image", Stdio: true, Command: `C:\Program Files\genimage.exe`, Args: []string{"stdio"}, OS: "windows"}
+	if got, want := Codex(win).Body, `command = "C:\\Program Files\\genimage.exe"`; !strings.Contains(got, want) {
+		t.Errorf("windows codex snippet lacks %s:\n%s", want, got)
+	}
+	if got, want := win.CommandLine(), `"C:\Program Files\genimage.exe" stdio`; got != want {
+		t.Errorf("windows command line = %s, want %s", got, want)
+	}
+
+	info.Command = "/private/var/folders/x/T/AppTranslocation/1/d/GenImage MCP.app/Contents/MacOS/genimage"
+	if notes := Codex(info).Notes; !strings.Contains(notes[0], "临时位置") {
+		t.Errorf("no warning for a translocated app: %q", notes)
+	}
+}

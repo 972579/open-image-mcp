@@ -3,6 +3,7 @@
 //
 //	genimage                 open the desktop window
 //	genimage serve           run the MCP server without a window (dev / launchd)
+//	genimage stdio           serve one MCP client over stdin/stdout; the client starts it
 //	genimage version         print the version
 //
 // Flags (lowest priority; the config file and environment variables win):
@@ -24,9 +25,11 @@ import (
 	"github.com/972579/open-image-mcp/internal/config"
 	"github.com/972579/open-image-mcp/internal/gui"
 	"github.com/972579/open-image-mcp/internal/mcpserver"
+	"github.com/972579/open-image-mcp/internal/stdio"
 )
 
-// main dispatches to the GUI, the headless server or the version command.
+// main dispatches to the GUI, the headless HTTP server, the stdio server (and
+// its worker process) or the version command.
 func main() {
 	args := os.Args[1:]
 	cmd := ""
@@ -54,6 +57,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "错误:", err)
 			os.Exit(1)
 		}
+	case "stdio":
+		os.Exit(stdio.Run(args, func() int { return stdio.Worker(opts) }))
+	case stdio.WorkerCommand:
+		os.Exit(stdio.Worker(opts))
 	case "":
 		core, err := appcore.Open(opts, false)
 		if err != nil {
@@ -66,7 +73,7 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "未知命令 %q；可用：serve、version\n", cmd)
+		fmt.Fprintf(os.Stderr, "未知命令 %q；可用：serve、stdio、version\n", cmd)
 		os.Exit(2)
 	}
 }

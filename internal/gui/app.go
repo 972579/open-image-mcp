@@ -151,7 +151,7 @@ func newModel(core *appcore.Core) *model {
 	m.thumbs = newThumbCache(m.post)
 	m.resetDraft()
 	m.pg.init()
-	m.clients.tab = "Claude Desktop"
+	m.clients.tab, m.clients.connect = "Claude Desktop", connectStdio
 	core.Manager.OnChange(m.inv.Invalidate)
 	core.Ring.OnAppend(m.inv.Invalidate)
 	m.refreshStatus()

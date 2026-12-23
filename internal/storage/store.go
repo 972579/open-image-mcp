@@ -57,7 +57,8 @@ type Saved struct {
 	RevisedPrompt string `json:"revised_prompt,omitempty"`
 }
 
-// Store writes images and the history index. It is safe for concurrent use.
+// Store writes images and the history index. It is safe for concurrent use,
+// also by several processes sharing one history index.
 type Store struct {
 	historyPath string
 	mu          sync.Mutex

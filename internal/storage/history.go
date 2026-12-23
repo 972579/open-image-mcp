@@ -43,13 +43,22 @@ var ErrNotFound = errors.New("图库中没有这张图片，可能已被删除")
 // byte for byte, malformed ones included) and then deletes the record's Path,
 // the gallery's file. The copy at OutputPath, saved where an MCP caller asked,
 // is never touched. A gallery file that is already gone is not an error.
+// Other processes using the same history wait while it is rewritten.
 //
 // id is Record.ID. It returns the deleted record, ErrNotFound when no record
-// has that id, or an error when the history cannot be rewritten (then nothing
-// was deleted) or the file cannot be removed (then the record is already gone).
+// has that id, or an error when the history cannot be locked or rewritten
+// (then nothing was deleted) or the file cannot be removed (then the record is already gone).
 func (s *Store) Delete(id string) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := s.lockHistory()
+	if errors.Is(err, os.ErrNotExist) {
+		return Record{}, ErrNotFound
+	}
+	if err != nil {
+		return Record{}, fmt.Errorf("锁定历史记录失败: %w", err)
+	}
+	defer unlock()
 	data, err := os.ReadFile(s.historyPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return Record{}, ErrNotFound
@@ -95,12 +104,19 @@ type Query struct {
 }
 
 // append writes one record as a JSON line, creating the file (0600) and its
-// directory when needed.
+// directory when needed. It waits while another process rewrites the history;
+// if the lock itself fails, the line is written anyway, because losing the
+// record of an image already generated is worse than the small risk of a race.
+//
+// rec is the record to add. It returns the first file error.
 func (s *Store) append(rec Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(s.historyPath), 0o700); err != nil {
 		return err
+	}
+	if unlock, err := s.lockHistory(); err == nil {
+		defer unlock()
 	}
 	f, err := os.OpenFile(s.historyPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {

@@ -1,6 +1,6 @@
 # GenImage MCP（open-image-mcp）
 
-GenImage MCP 是一个可自托管的桌面应用（macOS / Windows），界面基于 Go 和 [viva](https://github.com/vivaui/viva) 实现，把任意 **OpenAI 兼容** 的图像接口（`/v1/images/generations`、`/v1/images/edits`）封装成标准 MCP 工具，通过 **Streamable HTTP** 提供给 Claude Desktop、Codex、Claude Code、Cursor、Cherry Studio 等客户端使用。
+GenImage MCP 是一个可自托管的桌面应用（macOS / Windows），界面基于 Go 和 [viva](https://github.com/vivaui/viva) 实现，把任意 **OpenAI 兼容** 的图像接口（`/v1/images/generations`、`/v1/images/edits`）封装成标准 MCP 工具，通过 **stdio**（客户端自动启动，不用开着应用）或 **Streamable HTTP** 提供给 Claude Desktop、Codex、Claude Code、Cursor、Cherry Studio 等客户端使用。
 
 - 和 Cherry Studio 一样，服务商与模型是解耦的：每个服务商单独配置 base_url、API Key 和模型列表，调用时按模型自动找到对应的服务商。
 - 支持 OpenAI、new-api、one-api 等中转，以及 SiliconFlow 的非标准格式（通过 `dialect` 选择）。
@@ -75,11 +75,12 @@ go run .
 ## 快速开始
 
 1. 打开应用，进入 **服务商** 页，点「新增服务商」，填写名称、Base URL（要包含 `/v1`）、API Key 和图像模型。可以点「测试连接」检查连通性，或用「从 /models 导入」直接选模型。最后点 **保存**。
-2. 进入 **服务** 页，点 **启动服务**，默认地址是 `http://127.0.0.1:8765/mcp`。
-3. 进入 **客户端配置** 页，复制对应客户端的配置，粘贴到客户端的配置文件里（见下文）。
-4. 在 Claude 或 Codex 里说「画一张赛博朋克风格的雨夜街道」，Agent 就会调用 `generate_image`，图片保存到 `~/Pictures/gen-openai-image/日期/` 下。
+2. 进入 **客户端配置** 页，保持选中「免开应用（stdio）」，复制对应客户端的配置，粘贴到客户端的配置文件里（见下文）。之后可以退出本应用，客户端会在需要时自动启动它。
+3. 在 Claude 或 Codex 里说「画一张赛博朋克风格的雨夜街道」，Agent 就会调用 `generate_image`，图片保存到 `~/Pictures/gen-openai-image/日期/` 下。
 
-也可以不打开窗口，只运行服务（适合开发调试或配合 launchd 使用）：
+想让多个客户端共用一个服务，就改用 HTTP：在 **服务** 页点 **启动服务**（默认地址是 `http://127.0.0.1:8765/mcp`），再到「客户端配置」页切换到「HTTP 服务」复制配置。这种方式需要本应用保持运行。
+
+HTTP 服务也可以不打开窗口单独运行（适合开发调试或配合 launchd 使用）：
 
 ```bash
 go run . serve --port 8765
@@ -89,7 +90,56 @@ Windows 的发布版是图形界面程序，`genimage.exe serve` 不会在命令
 
 ## 客户端配置
 
-「客户端配置」页会按当前的地址和 Token 自动生成配置。下面是不设 Token 时的示例。
+「客户端配置」页会自动生成两种方式的配置，可以直接复制。
+
+| | stdio（推荐） | HTTP |
+|---|---|---|
+| 是否要开着应用 | 不用，客户端自动启动 | 需要应用或 `serve` 保持运行 |
+| 端口、Token | 不需要 | 需要端口，Token 可选 |
+| Claude Desktop | 直接支持 | 需要 Node.js 和 `mcp-remote` |
+| 最大并发数 | 每个客户端各算各的 | 所有客户端共享 |
+
+### stdio
+
+下面是 macOS 上应用装在「应用程序」里时的示例。Windows 上把路径换成 `genimage.exe` 的实际位置，JSON 和 TOML 里的 `\` 要写成 `\\`。
+
+**Claude Desktop** 和 **Cursor**（配置文件位置见下面的 HTTP 部分）：
+
+```json
+{
+  "mcpServers": {
+    "gen-image": {
+      "command": "/Applications/GenImage MCP.app/Contents/MacOS/genimage",
+      "args": ["stdio"]
+    }
+  }
+}
+```
+
+**Codex**：
+
+```toml
+[mcp_servers.gen-image]
+command = "/Applications/GenImage MCP.app/Contents/MacOS/genimage"
+args = ["stdio"]
+tool_timeout_sec = 300
+```
+
+**Claude Code**：
+
+```bash
+claude mcp add gen-image -- "/Applications/GenImage MCP.app/Contents/MacOS/genimage" stdio
+```
+
+**Cherry Studio**：设置 → MCP 服务器 → 添加，用「从 JSON 导入」粘贴「客户端配置」页生成的内容。
+
+- 配置、历史和图库与应用共用。在应用里保存的服务商和设置，下一次工具调用就会生效，不用重启客户端。
+- 客户端退出时如果还有图片在生成，后台进程会等它们完成并保存到图库后再退出。
+- 应用更新后，重启客户端才会用上新版本。Windows 上替换 `genimage.exe` 前要先退出正在使用它的客户端。
+
+### HTTP
+
+下面是不设 Token 时的示例。
 
 **Claude Desktop**（macOS：`~/Library/Application Support/Claude/claude_desktop_config.json`；Windows：`%APPDATA%\Claude\claude_desktop_config.json`）。这个配置文件只能启动本地命令，所以要借助 `mcp-remote` 桥接到本地的 HTTP 服务，因此需要安装 Node.js。Windows 上应用生成的配置会改用 `"command": "cmd"`、`"args": ["/c", "npx", ...]` 启动：
 
@@ -222,13 +272,14 @@ scripts/release.sh
 目录结构：
 
 ```
-main.go                 入口：GUI / serve / version
+main.go                 入口：GUI / serve / stdio / version
 internal/config         分层配置（env > file > flags）、保存、脱敏
 internal/imageapi       OpenAI 兼容客户端、dialect、错误分类、响应解析
 internal/provider       模型到服务商的路由
 internal/storage        图片落盘、history.jsonl、缩略图
 internal/engine         重试 / 回退 / 保存：GUI 调试台与 MCP 工具共用
-internal/mcpserver      4 个 MCP 工具、Streamable HTTP 启停、Token 鉴权
+internal/mcpserver      7 个 MCP 工具、Streamable HTTP 启停、Token 鉴权、stdio 会话
+internal/stdio          stdio 命令：客户端启动的进程与独立的工作进程
 internal/clientcfg      各客户端配置片段（按 macOS / Windows 生成路径）
 internal/update         签名更新源：检查、下载、校验并替换应用
 internal/version        版本号与仓库地址

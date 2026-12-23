@@ -257,7 +257,7 @@ func addGetJobTool(srv *mcp.Server, w *waiter, count func(string)) {
 		id := strings.TrimSpace(in.JobID)
 		job, ok := w.eng.Job(id)
 		if !ok {
-			return nil, BatchResult{}, fmt.Errorf("找不到任务 %q：可能已过期（完成后保留 %v）或 App 已重启；已完成的图片可以用 list_generated_images 查看", id, engine.JobRetention)
+			return nil, BatchResult{}, fmt.Errorf("找不到任务 %q：可能已过期（完成后保留 %v）或 App / 客户端已重启；已完成的图片可以用 list_generated_images 查看", id, engine.JobRetention)
 		}
 		view, _ := job.Info.(*jobView)
 		preview := previewWanted(w.eng, in.IncludePreview)

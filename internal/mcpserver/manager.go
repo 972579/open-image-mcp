@@ -20,6 +20,10 @@ import (
 	"github.com/972579/open-image-mcp/internal/engine"
 )
 
+// maxMessageBytes caps one incoming MCP message on every transport: edit_image
+// may carry several base64 reference images.
+const maxMessageBytes = 64 << 20
+
 // State is the server's lifecycle phase.
 type State string
 
@@ -111,7 +115,7 @@ func (m *Manager) Start(sc config.ServerConfig) error {
 		return m.fail(err)
 	}
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
-		MaxRequestBodyBytes: 64 << 20, // edit_image may carry base64 reference images
+		MaxRequestBodyBytes: maxMessageBytes,
 		Logger:              m.log,
 	})
 	mux := http.NewServeMux()
